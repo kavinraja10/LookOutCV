@@ -13,6 +13,7 @@ import pyarrow.parquet as pq
 
 from look_out_cv.metrics.metrics import ImageMetricsCalculator, resolve_metric_method_name
 from look_out_cv.metrics_types import CVMetrics
+from look_out_cv._utils import migrate_legacy
 
 
 _FIELD_TYPES: Dict[str, pa.DataType] = {
@@ -75,6 +76,7 @@ class BaseLogger:
 
         model_dir = os.path.join(self.logs_dir, self.model_name)
         os.makedirs(model_dir, exist_ok=True)
+        migrate_legacy(self.logs_dir, self.model_name)
 
     def __enter__(self) -> "BaseLogger":
         return self
