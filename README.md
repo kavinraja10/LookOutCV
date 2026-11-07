@@ -1,32 +1,23 @@
-Keep an eye on your computer vision models in production 👁️
+# LookOutCV
 
-**Local-first monitoring for computer vision models, built for the edge.**
+Local-first monitoring for computer vision models in production.
 
-LookOutCV runs inside your inference process on the device itself. It writes predictions and image quality metrics to local Parquet files, and drift checks, rollups and retention all run against those files. There's no server, no account and no network calls, so it works the same on a Jetson, a Raspberry Pi, an on-prem box or a machine with no internet.
+LookOutCV runs inside your inference process on the device itself. It writes predictions and image quality metrics to immutable local Parquet segments, and drift checks, rollups and retention all run against those files. There is no server, no account and no network calls, so it works the same on a Jetson, a Raspberry Pi, an on-prem box or a machine with no internet access.
 
-You call a logger next to your model's inference code. It saves the prediction, the confidence and a few image quality numbers (contrast, blur, brightness, ...). Later you can check those logs for drift, summarise them, or trim them so they don't fill the disk.
+You can call a logger next to your model's inference code. It saves the prediction, the confidence and a few image quality numbers (contrast, blur, brightness, and similar metrics). Later you can inspect the logs for drift, summarise them or trim them so they do not fill the disk.
 
 ## Why local-first
 
-Cloud monitoring assumes a steady connection, and shipping raw images off a device is often slow, expensive or not allowed. LookOutCV keeps everything on the device instead:
+Cloud monitoring assumes a steady connection, and shipping raw images off a device is often slow, expensive or not allowed. LookOutCV keeps the workflow on the device instead:
 
 - **Offline by default.** Nothing leaves the machine unless you copy the files yourself.
-- **Small footprint.** It's a Python library on top of numpy, pandas, pyarrow and OpenCV. There's no extra service to run, and it doesn't need PyTorch or TensorFlow.
+- **Small footprint.** It is a Python library built on numpy, pandas, pyarrow and Pillow. There is no extra service to run, and it does not need PyTorch or TensorFlow.
 - **Only numbers are stored.** You keep metrics and predictions, not images, so storage stays small and nothing sensitive is retained.
-- **Bounded disk use.** Retention policies cap the log size by row count, optionally archiving old rows.
-- **Open format.** Logs are plain Parquet, so you can pull them off the device and analyse them anywhere with pandas, DuckDB or Spark.
+- **Bounded disk use.** Retention policies cap the log size by row count, optionally archiving older rows.
+- **Open format.** Logs are plain Parquet, so you can move them off the device and analyse them anywhere with pandas, DuckDB or Spark.
 
-Vision models tend to get worse quietly. The lighting changes, a camera gets dirty, the input images start looking different from the training set, and nothing crashes. Keeping image statistics and predictions side by side makes it much easier to see when that happens, even on a device you can't easily reach.
+Vision models tend to drift quietly. The lighting changes, a camera gets dirty, or the input images start looking different from the training set, and nothing crashes. Keeping image statistics and predictions side by side makes it much easier to notice when that happens, even on a device you cannot easily reach.
 
-## Install
-
-```bash
-pip install -r requirements.txt
-```
-
-The requirements are pinned for Python 3.13. `scipy` is optional: if it's installed, the KS drift test reports a p-value, and without it only the statistic is available.
-
-There is no `setup.py` yet, so for now run your code from the project root.
 
 ## Logging predictions
 
@@ -84,14 +75,17 @@ with DataCollectionLogger("camera_1", enabled_metrics=[CVMetrics.BLUR], buffer_s
 ```text
 lookout_cv_logs/
     my_classifier/
-        my_classifier_logs.parquet
+        0170000000000_1234_0.parquet
+        0170000000001_1234_1.parquet
     camera_1/
-        camera_1_metrics.parquet
+        0170000000002_1234_0.parquet
 ```
 
-They're ordinary Parquet files, so `pandas.read_parquet` opens them directly. To move data off a device, copy the folder.
+Each flush writes a new segment. Use `read_log(logs_dir, model_name)` to combine a model's segments; tools such as `pandas.read_parquet` can also read the model directory. To move data off the device, copy the folder.
 
-The logs don't store timestamps. Everything below that works over "recent" data (rollups, drift, retention) uses row order and row counts instead of time.
+Each row includes a `ts` field with a millisecond timestamp captured at log time, along with `row_id` and `device_id`. The analytics below can still operate over recent windows or over row counts, but the timestamp is available when you want it.
+
+When a logger opens a model directory containing the older `<model>_logs.parquet` file, it migrates that file into the segment layout. Existing timestamps are kept; rows without timestamps receive the legacy file's modification time. The legacy file is removed after the new segment is written.
 
 ## Analysing the logs
 
@@ -109,6 +103,7 @@ print(rollup.summary())
 
 rollup.compute()                  # DataFrame, one column per numeric metric
 rollup.compute_rolling(step=10)   # sliding window over the whole history
+MetricsRollup("my_classifier", last="24h").compute()
 ```
 
 Supported aggregations: `mean`, `std`, `min`, `max`, `count`.
@@ -152,9 +147,13 @@ mgr = DataRetentionManager(
 print(mgr.apply())   # rows_before, rows_after, rows_removed, rows_archived, policy
 ```
 
-With `ARCHIVE_AND_TRIM` the old rows are moved to `<model>_logs_archive.parquet` in the same folder. You can then copy that file off the device and purge it with `mgr.purge_archive()`.
+With `ARCHIVE_AND_TRIM` the oldest whole segments move to `<model>/archive/`. The live row count can end slightly below `max_rows` because retention cannot split a segment. You can copy the archive folder off the device and purge it with `mgr.purge_archive()`.
 
 For a worked example of the loggers, rollups and drift detection, see the [sample notebook](sample_notebook.ipynb).
+
+### Edge Performance and Compaction
+
+On edge devices (e.g. Raspberry Pi), prefer using a larger `buffer_size` to reduce segment count and flash wear, and run `compact()` (or `lookoutcv compact`) periodically to keep `read_log` fast.
 
 ## Tests
 

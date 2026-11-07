@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lookoutcv"
+version = "0.2.0"
+description = "Local-first computer-vision model monitoring and telemetry"
+readme = "README.md"
+requires-python = ">=3.9"
+authors = [{ name = "LookOutCV" }]
+license = { text = "MIT" }
+dependencies = [
+  "numpy>=1.24",
+  "pandas>=2.0",
+  "pyarrow>=14",
+  "pillow>=10",
+]
+
+[project.optional-dependencies]
+scipy = ["scipy>=1.11"]
+
+[project.scripts]
+lookoutcv = "look_out_cv.cli:main"
+
+[tool.setuptools]
+packages = ["look_out_cv", "look_out_cv.logger", "look_out_cv.metrics", "look_out_cv.classification_tracker", "look_out_cv.detection_tracker"]

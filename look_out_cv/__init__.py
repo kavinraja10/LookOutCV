@@ -1,3 +1,5 @@
+__version__ = "0.2.0"
+
 from .classification_tracker import ClassificationLogger
 from .detection_tracker import DetectionLogger
 from .metrics.data_collection import DataCollectionLogger

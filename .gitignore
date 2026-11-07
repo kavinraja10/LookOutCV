@@ -25,6 +25,11 @@ ENV/
 *lookout_cv_logs/
 *.parquet
 
+# Python packaging artifacts
+*.egg-info/
+build/
+dist/
+
 # Operating System Files
 .DS_Store
 Thumbs.db

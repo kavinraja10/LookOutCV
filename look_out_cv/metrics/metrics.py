@@ -1,7 +1,12 @@
+"""Per-image quality metrics.
+
+Blur is the variance of the Laplacian, done in NumPy so OpenCV isn't needed.
+It's close to ``cv2.Laplacian(gray, cv2.CV_64F).var()`` but not identical,
+because the edges are zero-padded here and OpenCV reflects them.
+"""
 from pathlib import Path
 from typing import Union
 
-import cv2
 import numpy as np
 from PIL import Image
 
@@ -12,9 +17,27 @@ _METRIC_METHOD_NAMES = {
     CVMetrics.ORIENTATION: "calculate_orientation_type",
 }
 
+_LAPLACIAN_KERNEL = np.array([[0, 1, 0], [1, -4, 1], [0, 1, 0]], dtype=np.float64)
+
+# ITU-R 601 luma, same weights as cv2.COLOR_RGB2GRAY
+_LUMA_WEIGHTS = np.array([0.299, 0.587, 0.114])
+
 
 def resolve_metric_method_name(metric: CVMetrics) -> str:
     return _METRIC_METHOD_NAMES.get(metric, f"calculate_{metric.value}")
+
+
+def _to_grayscale(image: np.ndarray) -> np.ndarray:
+    if image.ndim == 2:
+        return image.astype(np.float64)
+    return image[:, :, :3].astype(np.float64) @ _LUMA_WEIGHTS  # drop alpha
+
+
+def _convolve2d(image: np.ndarray, kernel: np.ndarray) -> np.ndarray:
+    kh, kw = kernel.shape
+    padded = np.pad(image, ((kh // 2, kh // 2), (kw // 2, kw // 2)))
+    windows = np.lib.stride_tricks.sliding_window_view(padded, (kh, kw))
+    return np.einsum("ijkl,kl->ij", windows, kernel)
 
 
 class ImageMetricsCalculator:
@@ -22,7 +45,7 @@ class ImageMetricsCalculator:
         self.image = self._prepare_image(image)
 
     @staticmethod
-    def _prepare_image(image: Union[Image.Image, np.ndarray, str, Path]):
+    def _prepare_image(image: Union[Image.Image, np.ndarray, str, Path]) -> np.ndarray:
         if isinstance(image, Image.Image):
             return np.asarray(image)
 
@@ -38,10 +61,10 @@ class ImageMetricsCalculator:
         return float(np.std(self.image))
 
     def calculate_blur(self) -> float:
-        gray = self.image
-        if self.image.ndim == 3:
-            gray = cv2.cvtColor(self.image, cv2.COLOR_RGB2GRAY)
-        return float(cv2.Laplacian(gray, cv2.CV_64F).var())
+        """Variance of the Laplacian. Higher means sharper."""
+        gray = _to_grayscale(self.image)
+        laplacian = _convolve2d(gray, _LAPLACIAN_KERNEL)
+        return float(np.var(laplacian))
 
     def calculate_orientation_type(self) -> float:
         height, width = self.image.shape[:2]

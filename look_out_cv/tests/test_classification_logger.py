@@ -1,5 +1,4 @@
 import os
-import shutil
 import tempfile
 import unittest
 
@@ -46,7 +45,11 @@ class TestClassificationLogger(unittest.TestCase):
         self.assertIsNone(result)
 
     def test_inject_with_optional_fields(self):
-        logger = ClassificationLogger(self.model_name, enabled_metrics=[CVMetrics.CONTRAST], logs_dir=self.logs_dir)
+        logger = ClassificationLogger(
+            self.model_name,
+            enabled_metrics=[CVMetrics.CONTRAST],
+            logs_dir=self.logs_dir,
+        )
         result = logger.log_prediction(
             image=self.np_image,
             pred_class="batman",
@@ -56,27 +59,28 @@ class TestClassificationLogger(unittest.TestCase):
         self.assertIsNone(result)
 
     def test_buffered_writes_are_flushed_after_threshold(self):
-        logs_dir = "lookout_cv_logs_test_classification"
-        shutil.rmtree(logs_dir, ignore_errors=True)
-        try:
-            logger = ClassificationLogger("buffered_model_cls", enabled_metrics=[CVMetrics.CONTRAST], logs_dir=logs_dir, buffer_size=2)
-            logger.log_prediction(
-                image=self.np_image,
-                pred_class="cat",
-                confidence=0.95,
-                image_name="test_1.jpg"
-            )
-            self.assertEqual(len(pd.read_parquet(logger.parquet_file)), 0)
+        logs_dir = os.path.join(self._tmp_dir.name, "buffered_logs_cls")
+        logger = ClassificationLogger(
+            "buffered_model_cls",
+            enabled_metrics=[CVMetrics.CONTRAST],
+            logs_dir=logs_dir,
+            buffer_size=2,
+        )
+        logger.log_prediction(
+            image=self.np_image,
+            pred_class="cat",
+            confidence=0.95,
+            image_name="test_1.jpg"
+        )
+        self.assertEqual(os.listdir(logger.parquet_file), [])
 
-            logger.log_prediction(
-                image=self.np_image,
-                pred_class="dog",
-                confidence=0.91,
-                image_name="test_2.jpg"
-            )
-            self.assertEqual(len(pd.read_parquet(logger.parquet_file)), 2)
-        finally:
-            shutil.rmtree(logs_dir, ignore_errors=True)
+        logger.log_prediction(
+            image=self.np_image,
+            pred_class="dog",
+            confidence=0.91,
+            image_name="test_2.jpg"
+        )
+        self.assertEqual(len(pd.read_parquet(logger.parquet_file)), 2)
 
 
 if __name__ == "__main__":
