@@ -19,6 +19,7 @@ dependencies = [
 
 [project.optional-dependencies]
 scipy = ["scipy>=1.11"]
+dev = ["lookoutcv[scipy]", "pytest>=8"]
 
 [project.scripts]
 lookoutcv = "look_out_cv.cli:main"
