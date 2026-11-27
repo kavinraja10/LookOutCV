@@ -27,3 +27,6 @@ lookoutcv = "look_out_cv.cli:main"
 [tool.setuptools.packages.find]
 include = ["look_out_cv*"]
 namespaces = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
