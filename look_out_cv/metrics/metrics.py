@@ -1,8 +1,8 @@
 """Per-image quality metrics.
 
 Blur is the variance of the Laplacian, done in NumPy so OpenCV isn't needed.
-It's close to ``cv2.Laplacian(gray, cv2.CV_64F).var()`` but not identical,
-because the edges are zero-padded here and OpenCV reflects them.
+For a grayscale image it matches ``cv2.Laplacian(gray, cv2.CV_64F).var()``,
+including how the edges are mirrored.
 """
 from pathlib import Path
 from typing import Union
@@ -40,7 +40,8 @@ def _to_grayscale(image: np.ndarray) -> np.ndarray:
 
 def _convolve2d(image: np.ndarray, kernel: np.ndarray) -> np.ndarray:
     kh, kw = kernel.shape
-    padded = np.pad(image, ((kh // 2, kh // 2), (kw // 2, kw // 2)))
+    # "reflect" mirrors without repeating the edge pixel, like OpenCV's default border
+    padded = np.pad(image, ((kh // 2, kh // 2), (kw // 2, kw // 2)), mode="reflect")
     windows = np.lib.stride_tricks.sliding_window_view(padded, (kh, kw))
     return np.einsum("ijkl,kl->ij", windows, kernel)
 

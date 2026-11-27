@@ -28,7 +28,7 @@ Here's what [examples/dusty_lens.py](examples/dusty_lens.py) prints for 400 simu
 ```text
 === Drift Report ===
 [DRIFT] confidence | PSI stat=16.3540 (threshold=0.2)
-[DRIFT] blur | PSI stat=15.0566 (threshold=0.2)
+[DRIFT] blur | PSI stat=16.0471 (threshold=0.2)
 [OK] brightness | PSI stat=0.0991 (threshold=0.2)
 
 Drift detected in: ['confidence', 'blur']
@@ -108,11 +108,11 @@ MetricsRollup("dock_cam", window_size=100).compute_rolling(step=10)
 
 ```text
 MetricsRollup - model='dock_cam', window=100
-      confidence        blur  brightness
-mean    0.673683  193.046722  112.242607
-std     0.046834   35.061031    9.651868
-min     0.573832  133.452515   95.794708
-max     0.781172  270.679718  129.447006
+      confidence       blur  brightness
+mean    0.673683  14.820579  112.242607
+std     0.046834  10.131965    9.651868
+min     0.573832   4.130212   95.794708
+max     0.781172  50.136944  129.447006
 ```
 
 ### Drift

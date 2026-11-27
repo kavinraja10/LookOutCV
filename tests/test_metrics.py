@@ -25,3 +25,7 @@ class TestImageMetricsCalculator(unittest.TestCase):
             with self.subTest(shape=shape):
                 actual = ImageMetricsCalculator(image).calculate_blur()
                 self.assertAlmostEqual(actual, expected)
+
+    def test_calculate_blur_is_zero_for_flat_image(self):
+        flat = np.full((5, 7), 200, dtype=np.uint8)
+        self.assertEqual(ImageMetricsCalculator(flat).calculate_blur(), 0.0)
