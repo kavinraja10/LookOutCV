@@ -30,7 +30,12 @@ def resolve_metric_method_name(metric: CVMetrics) -> str:
 def _to_grayscale(image: np.ndarray) -> np.ndarray:
     if image.ndim == 2:
         return image.astype(np.float64)
-    return image[:, :, :3].astype(np.float64) @ _LUMA_WEIGHTS  # drop alpha
+    if image.ndim == 3:
+        if image.shape[2] == 1 or image.shape[2] == 2:
+            return image[:, :, 0].astype(np.float64)
+        if image.shape[2] == 3 or image.shape[2] == 4:
+            return image[:, :, :3].astype(np.float64) @ _LUMA_WEIGHTS
+    raise ValueError("Unsupported image dimensions for grayscale conversion")
 
 
 def _convolve2d(image: np.ndarray, kernel: np.ndarray) -> np.ndarray:
