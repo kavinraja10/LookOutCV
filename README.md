@@ -1,171 +1,207 @@
 # LookOutCV
 
-Local-first monitoring for computer vision models in production.
+Monitoring for computer vision models that runs on the device itself. No server, no account, no network calls.
 
-LookOutCV runs inside your inference process on the device itself. It writes predictions and image quality metrics to immutable local Parquet segments, and drift checks, rollups and retention all run against those files. There is no server, no account and no network calls, so it works the same on a Jetson, a Raspberry Pi, an on-prem box or a machine with no internet access.
+A camera on a loading dock collects a film of dust on its lens. The detector keeps running. Nothing crashes and nothing is logged as an error. Confidence just slides from 0.9 to 0.6 over a few weeks, and nobody notices until someone asks why the counts look wrong.
 
-You can call a logger next to your model's inference code. It saves the prediction, the confidence and a few image quality numbers (contrast, blur, brightness, and similar metrics). Later you can inspect the logs for drift, summarise them or trim them so they do not fill the disk.
-
-## Why local-first
-
-Cloud monitoring assumes a steady connection, and shipping raw images off a device is often slow, expensive or not allowed. LookOutCV keeps the workflow on the device instead:
-
-- **Offline by default.** Nothing leaves the machine unless you copy the files yourself.
-- **Small footprint.** It is a Python library built on numpy, pandas, pyarrow and Pillow. There is no extra service to run, and it does not need PyTorch or TensorFlow.
-- **Only numbers are stored.** You keep metrics and predictions, not images, so storage stays small and nothing sensitive is retained.
-- **Bounded disk use.** Retention policies cap the log size by row count, optionally archiving older rows.
-- **Open format.** Logs are plain Parquet, so you can move them off the device and analyse them anywhere with pandas, DuckDB or Spark.
-
-Vision models tend to drift quietly. The lighting changes, a camera gets dirty, or the input images start looking different from the training set, and nothing crashes. Keeping image statistics and predictions side by side makes it much easier to notice when that happens, even on a device you cannot easily reach.
-
-
-## Logging predictions
-
-### Classification
+LookOutCV is a small Python library you call next to your inference code. For every prediction it records what the model said, how sure it was, and a few numbers about the frame itself, like sharpness and brightness. Those go into Parquet files on local disk, and you can check them for drift on the same device, without shipping images anywhere.
 
 ```python
-from look_out_cv import ClassificationLogger, CVMetrics
+from look_out_cv import ClassificationLogger, CVMetrics, DriftDetector
 
 logger = ClassificationLogger(
-    model_name="my_classifier",
-    enabled_metrics=[CVMetrics.CONTRAST, CVMetrics.BLUR, CVMetrics.BRIGHTNESS],
+    "dock_cam",
+    enabled_metrics=[CVMetrics.BLUR, CVMetrics.BRIGHTNESS],
+    buffer_size=50,
 )
 
-logger.log_prediction(
-    image="path/to/image.jpg",  # file path, numpy array or PIL image
-    pred_class="cat",
-    confidence=0.99,
-    image_name="image1.jpg",
-)
+for frame_id, frame in camera:
+    label, conf = model(frame)
+    logger.log_prediction(image=frame, image_name=frame_id, pred_class=label, confidence=conf)
+logger.flush()
+
+print(DriftDetector("dock_cam").detect())
 ```
 
-### Object detection
+Here's what that prints for 400 simulated frames, where dust starts building up on the lens halfway through:
 
-```python
-from look_out_cv import DetectionLogger, CVMetrics
+```text
+=== Drift Report ===
+[DRIFT] confidence | PSI stat=8.2687 (threshold=0.2)
+[DRIFT] blur | PSI stat=15.0479 (threshold=0.2)
+[OK] brightness | PSI stat=0.0944 (threshold=0.2)
 
-logger = DetectionLogger(
-    model_name="my_detector",
-    enabled_metrics=[CVMetrics.CONTRAST, CVMetrics.BLUR],
-)
-
-logger.log_prediction(
-    image="path/to/image.jpg",
-    pred_class="car",
-    confidence=0.95,
-    image_name="image1.jpg",
-    bbox_x1=100, bbox_y1=200,
-    bbox_x2=300, bbox_y2=400,
-)
+Drift detected in: ['confidence', 'blur']
 ```
 
-### Image metrics only
+Confidence dropped and the frames got softer at the same time, while brightness stayed put. That points at the lens rather than the lighting, and it's the kind of hint you only get when you keep image statistics next to the predictions.
 
-If you just want to record image quality for a dataset, with no model involved, use `DataCollectionLogger`. It buffers rows and writes them in batches, which means fewer disk writes on devices with slow or limited storage. Use it as a context manager, or call `flush()` yourself.
+## Install
 
-```python
-from look_out_cv import DataCollectionLogger, CVMetrics
+It isn't on PyPI yet, so install it from GitHub:
 
-with DataCollectionLogger("camera_1", enabled_metrics=[CVMetrics.BLUR], buffer_size=50) as dc:
-    dc.log_image("frame_001.jpg", "path/to/frame_001.jpg")
+```bash
+pip install git+https://github.com/kavinraja10/LookOutCV.git
 ```
 
-## Where the logs go
+You need Python 3.9 or newer. The dependencies are numpy, pandas, pyarrow and Pillow. OpenCV, PyTorch and TensorFlow aren't needed. If you plan to use the KS drift test, also install SciPy. Without it the KS test can't compute a p-value, so it never reports drift.
+
+## What gets recorded
+
+Every row has a millisecond timestamp (`ts`), a random `row_id` and a `device_id` (the hostname unless you pass one), followed by the fields of the logger you picked:
+
+| Logger | Fields you pass |
+|---|---|
+| `ClassificationLogger` | `image_name`, `pred_class`, `confidence` |
+| `DetectionLogger` | the same, plus `bbox_x1`, `bbox_y1`, `bbox_x2`, `bbox_y2` and an optional `num_boxes` |
+| `DataCollectionLogger` | `image_name` only, for profiling a dataset with no model involved |
+
+On top of that come the image metrics you enabled. `image` can be a file path, a numpy array or a PIL image. The image itself is never stored.
+
+| Metric | What it is |
+|---|---|
+| `BLUR` | Variance of the Laplacian. Higher is sharper, so a falling value means the picture is getting soft. |
+| `BRIGHTNESS` | Mean pixel value. |
+| `CONTRAST` | Standard deviation of the pixel values. |
+| `ORIENTATION` | 0 for portrait, 1 for landscape, 0.5 for square. |
+
+Rows are buffered in memory and written every `buffer_size` predictions. The default is 1, which writes a file per prediction. That's safe, but on an SD card you want something like 50 to 500. Call `flush()` before your process exits, or use the logger as a context manager, which flushes on exit.
+
+## On disk
 
 ```text
 lookout_cv_logs/
-    my_classifier/
-        0170000000000_1234_0.parquet
-        0170000000001_1234_1.parquet
-    camera_1/
-        0170000000002_1234_0.parquet
+    dock_cam/
+        1794077644951_8812_0.parquet
+        1794077645513_8812_1.parquet
+        archive/
 ```
 
-Each flush writes a new segment. Use `read_log(logs_dir, model_name)` to combine a model's segments; tools such as `pandas.read_parquet` can also read the model directory. To move data off the device, copy the folder.
+Each flush writes one new file named `<ms timestamp>_<pid>_<sequence>.parquet`. The data goes to a `.tmp` file first and is renamed into place, so a power cut in the middle of a write can't corrupt the files that are already there. The logger never touches a file again after writing it. Files are only merged, moved or removed by commands you run yourself: compaction, retention and `export --prune-after-ack`.
 
-Each row includes a `ts` field with a millisecond timestamp captured at log time, along with `row_id` and `device_id`. The analytics below can still operate over recent windows or over row counts, but the timestamp is available when you want it.
+It's all plain Parquet, so any tool that reads Parquet can open it. Point the tool at `*.parquet` inside the model folder rather than at the folder itself. Otherwise you'll also pick up `archive/` and any `.tmp` file left behind by a crash.
 
-When a logger opens a model directory containing the older `<model>_logs.parquet` file, it migrates that file into the segment layout. Existing timestamps are kept; rows without timestamps receive the legacy file's modification time. The legacy file is removed after the new segment is written.
+```python
+import glob
+import pandas as pd
 
-## Analysing the logs
+df = pd.concat(pd.read_parquet(f) for f in sorted(glob.glob("lookout_cv_logs/dock_cam/*.parquet")))
+```
 
-All of this runs on the device, against the local files.
+In DuckDB, that's `SELECT * FROM 'lookout_cv_logs/dock_cam/*.parquet'`.
+
+## Reading the logs
 
 ### Rollups
 
-Summary stats over the last N rows:
+Summary stats over the last N rows, or the last stretch of time:
 
 ```python
 from look_out_cv import MetricsRollup
 
-rollup = MetricsRollup("my_classifier", window_size=100, aggregations=["mean", "std", "min", "max"])
-print(rollup.summary())
-
-rollup.compute()                  # DataFrame, one column per numeric metric
-rollup.compute_rolling(step=10)   # sliding window over the whole history
-MetricsRollup("my_classifier", last="24h").compute()
+print(MetricsRollup("dock_cam", window_size=100).summary())
+MetricsRollup("dock_cam", last="24h").compute()      # DataFrame, one column per metric
+MetricsRollup("dock_cam", window_size=100).compute_rolling(step=10)
 ```
 
-Supported aggregations: `mean`, `std`, `min`, `max`, `count`.
+```text
+MetricsRollup - model='dock_cam', window=100
+      confidence        blur  brightness
+mean    0.670010  112.829659   64.136452
+std     0.066839   19.521252    5.644565
+min     0.533256   78.062828   54.110008
+max     0.851875  144.507278   73.012802
+```
 
-### Drift detection
+### Drift
 
-Compares an older slice of the log (reference) with a newer one (current) for each numeric column.
+`DriftDetector` compares an older slice of the log (the reference) with a newer one (current), column by column:
 
 ```python
 from look_out_cv import DriftDetector, DriftTest
 
-detector = DriftDetector("my_classifier", test=DriftTest.PSI)
-report = detector.detect()
-
-print(report)
-report.has_drift          # bool
-report.drifted_columns    # e.g. ["blur", "confidence"]
+report = DriftDetector("dock_cam", test=DriftTest.KS).detect()
+report.has_drift          # True
+report.drifted_columns    # ['confidence', 'blur']
 report.to_dataframe()
 ```
 
 | Test | Flags drift when | Default threshold |
-|------|------------------|-------------------|
-| `PSI` | PSI > threshold | 0.2 |
-| `KS` | p-value < threshold | 0.05 |
-| `Z_MEAN` | z-score of the mean shift > threshold | 3.0 |
+|---|---|---|
+| `PSI` | the population stability index is above the threshold | 0.2 |
+| `KS` | the Kolmogorov-Smirnov p-value is below the threshold | 0.05 |
+| `Z_MEAN` | the shift in the mean, as a z-score, is above the threshold | 3.0 |
 
-By default the first half of the log is the reference and the second half is current. Pass `reference_window` and `current_window` (row counts) to choose the windows yourself, and `columns=[...]` to watch only some columns. `detector.detect_all()` runs all three tests.
+By default the first half of the log is the reference and the second half is current. You can set `reference_window` and `current_window` as row counts, or `current_window_time="24h"` to compare the last day against everything before it. Pass `columns=[...]` to watch only some columns, or call `detect_all()` to run all three tests.
 
-### Retention
+### Everything at once
 
-Edge devices have limited storage, so cap the logs before they fill it:
+`DataInsightsCalculator("dock_cam").print_insights()` prints summary statistics, rows that are IQR outliers, and a correlation matrix of the metrics.
+
+## Keeping the disk under control
+
+Edge devices run out of space, and nothing here grows forever unless you let it:
 
 ```python
 from look_out_cv import DataRetentionManager, RetentionPolicy
 
-mgr = DataRetentionManager(
-    "my_classifier",
+DataRetentionManager(
+    "dock_cam",
     max_rows=50_000,
-    policy=RetentionPolicy.ARCHIVE_AND_TRIM,  # or KEEP_LATEST to just drop old rows
-)
-print(mgr.apply())   # rows_before, rows_after, rows_removed, rows_archived, policy
+    max_bytes=200 * 1024 * 1024,
+    policy=RetentionPolicy.ARCHIVE_AND_TRIM,   # or KEEP_LATEST to delete
+).apply()
 ```
 
-With `ARCHIVE_AND_TRIM` the oldest whole segments move to `<model>/archive/`. The live row count can end slightly below `max_rows` because retention cannot split a segment. You can copy the archive folder off the device and purge it with `mgr.purge_archive()`.
+Retention removes the oldest whole files, using the row counts stored in the Parquet footers, so it never has to read the data. Because it can't split a file, you may end up with a little under `max_rows`. After a compaction the oldest file can be very large, and retention may remove far more than that (see Limitations). `ARCHIVE_AND_TRIM` moves files into `archive/`, which rollups, drift detection and the export skip. Copy it off the device when you get the chance, then call `purge_archive()`.
 
-For a worked example of the loggers, rollups and drift detection, see the [sample notebook](sample_notebook.ipynb).
-
-### Edge Performance and Compaction
-
-On edge devices (e.g. Raspberry Pi), prefer using a larger `buffer_size` to reduce segment count and flash wear, and run `compact()` (or `lookoutcv compact`) periodically to keep `read_log` fast.
-
-## Tests
+Lots of small files make reading slow, so merge the old ones every now and then:
 
 ```bash
+lookoutcv compact dock_cam
+```
+
+## Getting data off the device
+
+```bash
+lookoutcv inspect dock_cam
+lookoutcv export dock_cam --to sqlite:///fleet.db
+lookoutcv export dock_cam --to jsonl > dock_cam.jsonl
+```
+
+```text
+model=dock_cam segments=8 rows=400 min_ts=1794077644951 max_ts=1794077649465 bytes=43549
+```
+
+Exports are incremental. Each destination keeps its own cursor, so running the same command again only sends files it hasn't sent before. In SQLite, `(device_id, row_id)` is the primary key, so rows sent twice are ignored. JSONL has no such check, so if a file is sent again after a compaction, you'll see its rows twice. Add `--prune-after-ack` to move each file into `archive/` once it has been sent.
+
+## Design notes
+
+A few decisions that shaped the code:
+
+- You can't append to a Parquet file in place. Adding rows means rewriting the whole file, and a power cut during the rewrite loses all of it. Writing one new file per flush means the worst case is losing only the rows that hadn't been flushed yet.
+- Retention deletes whole files instead of trimming rows. Deleting a file is cheap and atomic. Rewriting one to drop exactly N rows isn't, and it wears out flash storage.
+- Blur is a 3x3 convolution, which is easy enough in NumPy. Doing it there keeps OpenCV, a big dependency, out of the requirements.
+- A row is identified by `row_id` plus `device_id`. Compaction uses it to drop rows that appear twice, and the SQLite export uses it as the primary key, so rows from many devices can land in one table without clashing.
+
+## Limitations
+
+This is version 0.2, and the API may still change. Known gaps:
+
+- Drift compares two slices of the same log, so the reference keeps moving and retention eventually deletes it. Slow drift that shows up in both halves can slip through. A frozen baseline you fit once and ship with the model is the next big item.
+- Analysis loads the model's whole live log into memory. On a small board, keep retention switched on.
+- `DetectionLogger` writes one row per box, so the image metrics get computed again for every box in a frame.
+- Retention after `compact` can remove far more rows than `max_rows` asks for, because the merged file is deleted as one unit. Until that's fixed, don't combine `compact` with a tight `max_rows` on the same model.
+
+The roadmap is in [to_do.md](to_do.md), and [sample_notebook.ipynb](sample_notebook.ipynb) walks through the loggers, rollups and drift detection.
+
+## Running the tests
+
+```bash
+pip install -e ".[dev]"
 pytest
 ```
 
-
-
-## Roadmap
-
-See [to_do.md](to_do.md). 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).
