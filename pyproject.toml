@@ -24,5 +24,6 @@ dev = ["lookoutcv[scipy]", "pytest>=8"]
 [project.scripts]
 lookoutcv = "look_out_cv.cli:main"
 
-[tool.setuptools]
-packages = ["look_out_cv", "look_out_cv.logger", "look_out_cv.metrics", "look_out_cv.classification_tracker", "look_out_cv.detection_tracker"]
+[tool.setuptools.packages.find]
+include = ["look_out_cv*"]
+namespaces = false
