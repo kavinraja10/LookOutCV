@@ -23,16 +23,18 @@ logger.flush()
 print(DriftDetector("dock_cam").detect())
 ```
 
-Here's what that prints for 400 simulated frames, where dust starts building up on the lens halfway through:
+Here's what [examples/dusty_lens.py](examples/dusty_lens.py) prints for 400 simulated frames, where dust starts building up on the lens halfway through (the confidence values are simulated too):
 
 ```text
 === Drift Report ===
-[DRIFT] confidence | PSI stat=8.2687 (threshold=0.2)
-[DRIFT] blur | PSI stat=15.0479 (threshold=0.2)
-[OK] brightness | PSI stat=0.0944 (threshold=0.2)
+[DRIFT] confidence | PSI stat=16.3540 (threshold=0.2)
+[DRIFT] blur | PSI stat=15.0566 (threshold=0.2)
+[OK] brightness | PSI stat=0.0991 (threshold=0.2)
 
 Drift detected in: ['confidence', 'blur']
 ```
+
+![Simulated lens dust: blur and model confidence fall after frame 200 while brightness stays flat](docs/dusty_lens.png)
 
 Confidence dropped and the frames got softer at the same time, while brightness stayed put. That points at the lens rather than the lighting, and it's the kind of hint you only get when you keep image statistics next to the predictions.
 
@@ -107,10 +109,10 @@ MetricsRollup("dock_cam", window_size=100).compute_rolling(step=10)
 ```text
 MetricsRollup - model='dock_cam', window=100
       confidence        blur  brightness
-mean    0.670010  112.829659   64.136452
-std     0.066839   19.521252    5.644565
-min     0.533256   78.062828   54.110008
-max     0.851875  144.507278   73.012802
+mean    0.673683  193.046722  112.242607
+std     0.046834   35.061031    9.651868
+min     0.573832  133.452515   95.794708
+max     0.781172  270.679718  129.447006
 ```
 
 ### Drift
